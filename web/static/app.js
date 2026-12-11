@@ -13,8 +13,10 @@ const S = {
 const ACTION = { left: 0, right: 1, soft: 2, hard: 3, cw: 4, ccw: 5, hold: 6, pause: 7, restart: 8 };
 const PLAYING = 0, PAUSED = 1, GAME_OVER = 2;
 
-// Répétition automatique des touches maintenues (ms).
+// Répétition automatique des touches maintenues (ms) et seuils des gestes tactiles.
 const DAS = 150, ARR = 35, SOFT_REPEAT = 40;
+const TAP_MAX_DIST = 14, TAP_MAX_MS = 280;
+const FLICK_WINDOW_MS = 100, FLICK_MIN_VY = 0.55, SWIPE_UP_MIN = 48;
 const MAX_CELL = 40, MIN_CELL = 8;
 const BEST_KEY = 'tetris-rs-best', PROFILE_KEY = 'tetris-rs-profile', PENDING_KEY = 'tetris-rs-pending';
 
@@ -187,6 +189,7 @@ function render() {
   const s = snapshot();
   drawBoard(s);
   drawPreview(holdCanvas, [s[S.HOLD]], true, s[S.CAN_HOLD] ? 1 : 0.35);
+  $('hold-panel').classList.toggle('locked', !s[S.CAN_HOLD]);
   const nextCount = compact.matches ? 2 : 4;
   drawPreview(nextCanvas, Array.from(s.subarray(S.NEXT, S.NEXT + nextCount)), compact.matches);
 
@@ -454,6 +457,138 @@ const KEYS = {
   KeyP: 'pause', Escape: 'pause', KeyR: 'restart', Enter: 'restart',
 };
 
+function vibrate(ms) {
+  if (navigator.vibrate) navigator.vibrate(ms);
+}
+
+function bindTouchGestures() {
+  let gesture = null;
+
+  const cancelGesture = () => { gesture = null; };
+  window.addEventListener('blur', cancelGesture);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelGesture(); });
+
+  stage.addEventListener('pointerdown', (e) => {
+    if (dialog.open || e.target.closest('#overlay') || state() !== PLAYING) return;
+    if (e.pointerType === 'mouse' && !compact.matches) return;
+    if (gesture) return;
+    e.preventDefault();
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    const now = performance.now();
+    gesture = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: now,
+      anchorX: e.clientX,
+      anchorY: e.clientY,
+      maxDist: 0,
+      moved: false,
+      softSteps: 0,
+      trail: [{ x: e.clientX, y: e.clientY, t: now }],
+    };
+  });
+
+  stage.addEventListener('pointermove', (e) => {
+    if (!gesture || e.pointerId !== gesture.id) return;
+    if (state() !== PLAYING) { gesture = null; return; }
+    e.preventDefault();
+
+    const now = performance.now();
+    gesture.trail.push({ x: e.clientX, y: e.clientY, t: now });
+    while (gesture.trail.length > 2 && now - gesture.trail[1].t > 140) {
+      gesture.trail.shift();
+    }
+
+    const totalDist = Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY);
+    if (totalDist > gesture.maxDist) gesture.maxDist = totalDist;
+
+    const stepX = Math.max(22, cell * 0.92);
+    const stepY = Math.max(22, cell * 0.85);
+    const firstX = Math.max(14, stepX * 0.72);
+
+    // Glisser horizontalement : déplace la pièce colonne par colonne sous le doigt.
+    const dx = e.clientX - gesture.anchorX;
+    const dy = e.clientY - gesture.anchorY;
+    const threshX = gesture.moved ? stepX : firstX;
+    if (Math.abs(dx) >= threshX && (gesture.moved || Math.abs(dx) >= Math.abs(dy) * 0.8)) {
+      const dir = dx < 0 ? -1 : 1;
+      wasm.input(dir < 0 ? ACTION.left : ACTION.right);
+      gesture.anchorX += dir * (gesture.moved ? stepX : firstX);
+      gesture.moved = true;
+      while (Math.abs(e.clientX - gesture.anchorX) >= stepX) {
+        const d = e.clientX < gesture.anchorX ? -1 : 1;
+        wasm.input(d < 0 ? ACTION.left : ACTION.right);
+        gesture.anchorX += d * stepX;
+      }
+      // Réinitialise l'ancre verticale pour qu'un glissement latéral ne déclenche pas de descente.
+      gesture.anchorY = e.clientY;
+      return;
+    }
+
+    // Glisser doucement vers le bas : descente contrôlée (après un court délai pour ne pas gêner un balayage rapide).
+    if (dy >= stepY && dy > Math.abs(dx) * 1.2 && now - gesture.startTime >= 95) {
+      while (e.clientY - gesture.anchorY >= stepY) {
+        wasm.input(ACTION.soft);
+        gesture.anchorY += stepY;
+        gesture.moved = true;
+        gesture.softSteps += 1;
+      }
+    }
+  });
+
+  stage.addEventListener('pointerup', (e) => {
+    if (!gesture || e.pointerId !== gesture.id) return;
+    const g = gesture;
+    gesture = null;
+    if (state() !== PLAYING) return;
+
+    const now = performance.now();
+    const totalDt = now - g.startTime;
+    const totalDx = e.clientX - g.startX;
+    const totalDy = e.clientY - g.startY;
+
+    // Tapoter le plateau : rotation horaire.
+    if (!g.moved && g.maxDist < TAP_MAX_DIST && totalDt < TAP_MAX_MS) {
+      wasm.input(ACTION.cw);
+      vibrate(6);
+      return;
+    }
+
+    // Balayage rapide vers le bas : chute instantanée (hard drop).
+    let ref = g.trail[0];
+    for (let i = g.trail.length - 1; i >= 0; i--) {
+      if (now - g.trail[i].t >= FLICK_WINDOW_MS) { ref = g.trail[i]; break; }
+    }
+    const flickDt = Math.max(1, now - ref.t);
+    const flickDx = e.clientX - ref.x;
+    const flickDy = e.clientY - ref.y;
+    const flickVy = flickDy / flickDt;
+    if (g.softSteps <= 3
+        && flickDy >= Math.max(42, cell * 1.35)
+        && flickDy > Math.abs(flickDx) * 1.5
+        && flickVy >= FLICK_MIN_VY) {
+      wasm.input(ACTION.hard);
+      vibrate(14);
+      return;
+    }
+
+    // Balayage rapide vers le haut : rotation anti-horaire.
+    if (!g.moved
+        && -totalDy >= Math.max(SWIPE_UP_MIN, cell * 1.4)
+        && -totalDy > Math.abs(totalDx) * 1.6
+        && totalDt < 350) {
+      wasm.input(ACTION.ccw);
+      vibrate(6);
+    }
+  });
+
+  stage.addEventListener('pointercancel', (e) => {
+    if (gesture && e.pointerId === gesture.id) gesture = null;
+  });
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
 function bindInputs() {
   window.addEventListener('keydown', (e) => {
     // Le classement ouvert (ou un champ de saisie) garde le clavier pour lui.
@@ -475,23 +610,34 @@ function bindInputs() {
     }
   });
 
-  for (const button of document.querySelectorAll('.touch button')) {
-    const name = button.dataset.action;
-    button.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      button.setPointerCapture(e.pointerId);
-      button.classList.add('down');
-      if (navigator.vibrate) navigator.vibrate(8);
-      press(name);
-    });
-    const up = () => {
-      button.classList.remove('down');
-      release(name);
-    };
-    button.addEventListener('pointerup', up);
-    button.addEventListener('pointercancel', up);
-    button.addEventListener('contextmenu', (e) => e.preventDefault());
-  }
+  // Case Réserve cliquable / tactile : met la pièce courante en réserve.
+  const holdPanel = $('hold-panel');
+  holdPanel.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    holdPanel.classList.add('down');
+    holdPanel.blur();
+    if (state() === PLAYING) {
+      wasm.input(ACTION.hold);
+      vibrate(10);
+    }
+  });
+  const releaseHold = () => holdPanel.classList.remove('down');
+  holdPanel.addEventListener('pointerup', releaseHold);
+  holdPanel.addEventListener('pointercancel', releaseHold);
+  holdPanel.addEventListener('pointerleave', releaseHold);
+  holdPanel.addEventListener('click', (e) => {
+    // Active au clavier (Entrée/Espace) sans doubler le pointerdown souris/tactile.
+    if (e.detail === 0 && state() === PLAYING) wasm.input(ACTION.hold);
+  });
+  holdPanel.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  bindTouchGestures();
+
+  $('toggle-pause').addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    vibrate(8);
+    press('pause');
+  });
 
   const overlayButton = $('overlay-button');
   overlayButton.addEventListener('click', () => {

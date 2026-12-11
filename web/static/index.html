@@ -67,8 +67,8 @@
   .logo { grid-area: logo; }
   .left { grid-area: left; }
   .right { grid-area: right; }
-  .stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; }
-  .touch { grid-area: touch; display: none; }
+  .stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; touch-action: none; }
+  .touch-hint { grid-area: hint; display: none; }
   aside { display: flex; flex-direction: column; gap: var(--gap); align-self: start; min-width: 0; }
 
   .panel {
@@ -179,7 +179,20 @@
   }
   #overlay .pill { margin-top: 8px; max-width: 100%; }
 
-  #open-scores {
+  .hold-btn {
+    width: 100%;
+    transition: background .15s, border-color .15s, transform .1s, opacity .15s;
+  }
+  .hold-btn:hover { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .18); }
+  .hold-btn.down, .hold-btn:active {
+    transform: scale(.96);
+    background: rgba(192, 132, 252, .16);
+    border-color: rgba(192, 132, 252, .45);
+  }
+  .hold-btn.locked { opacity: .65; }
+
+  .actions { display: flex; flex-direction: column; gap: var(--gap); }
+  .action-btn {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -190,25 +203,26 @@
     text-transform: uppercase;
     color: var(--text);
   }
-  #open-scores:hover { background: rgba(255, 255, 255, .08); }
-  #open-scores svg { width: 18px; height: 18px; flex: none; }
+  .action-btn:hover { background: rgba(255, 255, 255, .08); }
+  .action-btn:active { background: rgba(255, 255, 255, .16); }
+  .action-btn svg { width: 18px; height: 18px; flex: none; }
+  #toggle-pause { display: none; }
 
   .help { text-align: left; font-size: 12px; color: var(--dim); }
   .help div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
   kbd { font: inherit; font-weight: 600; color: var(--text); }
 
-  .touch button {
-    grid-area: var(--area);
-    border: 1px solid var(--border);
-    background: var(--panel);
-    border-radius: 16px;
-    font-size: 22px;
-    font-weight: 700;
-    min-height: 0;
-    touch-action: none;
+  .touch-hint {
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 11px;
+    color: var(--dim);
+    padding: 2px 4px;
+    text-align: center;
   }
-  .touch button.down { background: rgba(255, 255, 255, .16); }
-  .touch .wide { font-size: clamp(10px, 3.1vw, 12px); letter-spacing: .06em; }
+  .touch-hint b { color: var(--text); font-weight: 600; }
 
   /* ---------- Classement ---------- */
   dialog {
@@ -294,7 +308,7 @@
 
   @media (max-height: 640px) { .help { display: none; } }
 
-  /* ---------- Mobile et tablette, portrait : infos | plateau | commandes ---------- */
+  /* ---------- Mobile et tablette, portrait : infos | plateau (gestes tactiles) | repères ---------- */
   @media (pointer: coarse), (max-width: 720px) {
     :root { --gap: 8px; --pad: 8px; }
     .app {
@@ -302,7 +316,7 @@
       max-width: 560px;
       grid-template-columns: minmax(0, 1fr) auto;
       grid-template-rows: auto minmax(0, 1fr) auto;
-      grid-template-areas: "left right" "stage stage" "touch touch";
+      grid-template-areas: "left right" "stage stage" "hint hint";
     }
     #wrap { top: 50%; transform: translate(-50%, -50%); }
     .logo, .help { display: none; }
@@ -310,6 +324,7 @@
     .panel { padding: 6px 8px; border-radius: 12px; }
     .panel canvas { margin-top: 2px; }
     .label { font-size: 9px; }
+    .hold-btn { width: auto; }
     .stats {
       flex: 1;
       display: grid;
@@ -320,36 +335,29 @@
     }
     .stats .value { font-size: 14px; margin: 0; text-align: right; }
     .stats .best { display: none; }
-    #open-scores { width: 44px; padding: 0; }
-    #open-scores span { display: none; }
-    #open-scores svg { width: 22px; height: 22px; }
-    .touch {
-      display: grid;
-      gap: var(--gap);
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      grid-auto-rows: clamp(44px, 8vh, 64px);
-      grid-template-areas: "hold ccw cw pause" "left soft right hard";
-    }
+    .actions { gap: 6px; }
+    #toggle-pause { display: flex; }
+    .action-btn { width: 42px; flex: 1; padding: 0; }
+    .action-btn span { display: none; }
+    .action-btn svg { width: 18px; height: 18px; }
+    .touch-hint { display: flex; }
   }
 
-  /* ---------- Tactile en paysage (ou petite fenêtre basse) : infos | plateau | commandes ---------- */
+  /* ---------- Tactile en paysage (ou petite fenêtre basse) : infos | plateau | suivants ---------- */
   @media (pointer: coarse) and (orientation: landscape),
          (max-width: 720px) and (orientation: landscape) and (max-height: 560px) {
     .app {
       max-width: none;
       grid-template-columns: minmax(0, 1fr) calc((100vh - 16px) / 2) minmax(0, 1fr);
       grid-template-columns: minmax(0, 1fr) calc((100dvh - 16px) / 2) minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      grid-template-areas: "left stage touch" "right stage touch";
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-areas: "left stage right";
     }
-    aside { align-self: start; }
-    .right { justify-content: flex-start; }
-    .touch {
-      align-self: center;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-auto-rows: clamp(40px, 19vh, 72px);
-      grid-template-areas: "hold pause" "ccw cw" "left right" "soft hard";
-    }
+    aside { flex-direction: column; align-self: start; }
+    .hold-btn { width: 100%; }
+    .actions { flex-direction: row; }
+    .action-btn { flex: 1; height: 40px; width: auto; }
+    .touch-hint { display: none; }
   }
 </style>
 </head>
@@ -358,10 +366,10 @@
   <div class="logo"><span>T</span><span>E</span><span>T</span><span>R</span><span>I</span><span>S</span></div>
 
   <aside class="left">
-    <section class="panel">
+    <button id="hold-panel" class="panel hold-btn" type="button" aria-label="Mettre en réserve">
       <div class="label">Réserve</div>
       <canvas id="hold"></canvas>
-    </section>
+    </button>
     <section class="panel stats">
       <div class="label">Score</div><div class="value" id="score">0</div>
       <div class="label best">Record</div><div class="value best" id="best">0</div>
@@ -389,10 +397,16 @@
       <div class="label">Suivants</div>
       <canvas id="next"></canvas>
     </section>
-    <button id="open-scores" class="panel" type="button" aria-label="Classement">
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="9" y="3" width="6" height="18" rx="1.5"/><rect x="2" y="10" width="6" height="11" rx="1.5"/><rect x="16" y="13" width="6" height="8" rx="1.5"/></svg>
-      <span>Classement</span>
-    </button>
+    <div class="actions">
+      <button id="toggle-pause" class="panel action-btn" type="button" aria-label="Pause">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>
+        <span>Pause</span>
+      </button>
+      <button id="open-scores" class="panel action-btn" type="button" aria-label="Classement">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="9" y="3" width="6" height="18" rx="1.5"/><rect x="2" y="10" width="6" height="11" rx="1.5"/><rect x="16" y="13" width="6" height="8" rx="1.5"/></svg>
+        <span>Classement</span>
+      </button>
+    </div>
     <section class="panel help">
       <div><kbd>← →</kbd><span>déplacer</span></div>
       <div><kbd>↑ / X</kbd><span>tourner</span></div>
@@ -404,16 +418,15 @@
     </section>
   </aside>
 
-  <nav class="touch">
-    <button type="button" class="wide" data-action="hold" style="--area: hold">RÉSERVE</button>
-    <button type="button" data-action="ccw" style="--area: ccw" aria-label="Tourner à gauche">↺</button>
-    <button type="button" data-action="cw" style="--area: cw" aria-label="Tourner à droite">↻</button>
-    <button type="button" class="wide" data-action="pause" style="--area: pause">PAUSE</button>
-    <button type="button" data-action="left" style="--area: left" aria-label="Gauche">←</button>
-    <button type="button" data-action="soft" style="--area: soft" aria-label="Descendre">↓</button>
-    <button type="button" data-action="right" style="--area: right" aria-label="Droite">→</button>
-    <button type="button" class="wide" data-action="hard" style="--area: hard">CHUTE</button>
-  </nav>
+  <div class="touch-hint" aria-hidden="true">
+    <span><b>Glisser</b> ← → ↓</span>
+    <span>·</span>
+    <span><b>Balayer ↓</b> chute</span>
+    <span>·</span>
+    <span><b>Tap</b> ↻</span>
+    <span>·</span>
+    <span><b>Réserve</b> tap</span>
+  </div>
 </main>
 
 <dialog id="scores" aria-labelledby="scores-title">

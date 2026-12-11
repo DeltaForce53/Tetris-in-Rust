@@ -2,7 +2,7 @@
 // Réseau d'abord (une nouvelle version est prise aussitôt), cache en secours.
 'use strict';
 
-const CACHE = 'tetris-v1';
+const CACHE = 'tetris-v2';
 const SHELL = [
   './',
   'app.js',

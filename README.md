@@ -28,7 +28,7 @@
     <td align="center" width="30%">
       <img src="docs/screenshots/web-mobile.png" alt="Tetris en Rust — Interface Web mobile" width="100%">
       <br>
-      <sub><b>Mobile</b> — Mise en page responsive avec commandes tactiles</sub>
+      <sub><b>Mobile</b> — Gestes tactiles directs (glisser, tapoter, balayer) et case Réserve cliquable</sub>
     </td>
   </tr>
 </table>
@@ -57,7 +57,7 @@ Une seule logique Rust alimente aussi bien le binaire terminal que le module Web
 
 ### Version Web & PWA ([`web/`](web/))
 - **Zéro dépendance Rust côté WASM** : [`web/src/lib.rs`](web/src/lib.rs) compile la logique du jeu vers `tetris.wasm` (~29 Ko) et échange l'état via un tampon mémoire `u32` plat.
-- **Contrôles réactifs** : répétition automatique DAS/ARR (150 ms / 35 ms), pause automatique lors du changement d'onglet, commandes tactiles dédiées en portrait comme en paysage avec retour haptique (`navigator.vibrate`).
+- **Contrôles réactifs** : répétition automatique DAS/ARR (150 ms / 35 ms), pause automatique lors du changement d'onglet, gestes tactiles directs sur le plateau (glisser pour déplacer/descendre, balayer vers le bas pour la chute, tapoter pour tourner, toucher **Réserve** pour échanger) avec retour haptique (`navigator.vibrate`).
 - **Progressive Web App** : installable sur mobile/bureau et jouable hors ligne grâce au Service Worker ([`sw.js`](web/static/sw.js)), avec synchronisation automatique des scores en attente dès le retour de la connexion.
 
 ### Serveur & Classement ([`server/`](server/))
@@ -147,13 +147,13 @@ Variables d'environnement supportées par `tetris-server` :
 
 | Action | Terminal (TUI) | Web (Clavier) | Mobile (Tactile) |
 | --- | --- | --- | --- |
-| Déplacer gauche / droite | `←` `→` ou `H` `L` | `←` `→` | `←` / `→` |
-| Rotation horaire (↻) | `↑`, `X` ou `K` | `↑` ou `X` | `↻` |
-| Rotation anti-horaire (↺) | `Z` ou `W` | `Z` ou `W` | `↺` |
-| Descente douce (*Soft drop*) | `↓` ou `J` | `↓` | `↓` |
-| Chute instantanée (*Hard drop*) | `Espace` | `Espace` | `CHUTE` |
-| Réserve (*Hold*) | `C` | `C` ou `Shift` | `RÉSERVE` |
-| Pause / Reprendre | `P` | `P` ou `Échap` | `PAUSE` |
+| Déplacer gauche / droite | `←` `→` ou `H` `L` | `←` `→` | Glisser `←` / `→` sur le plateau |
+| Rotation horaire (↻) | `↑`, `X` ou `K` | `↑` ou `X` | Tapoter le plateau |
+| Rotation anti-horaire (↺) | `Z` ou `W` | `Z` ou `W` | Balayer `↑` sur le plateau |
+| Descente douce (*Soft drop*) | `↓` ou `J` | `↓` | Glisser doucement `↓` |
+| Chute instantanée (*Hard drop*) | `Espace` | `Espace` | Balayer rapidement `↓` |
+| Réserve (*Hold*) | `C` | `C`, `Shift` ou clic sur **Réserve** | Tapoter la case **Réserve** |
+| Pause / Reprendre | `P` | `P` ou `Échap` | Bouton `⏸` en haut à droite |
 | Rejouer (après fin de partie) | `R` | `R` ou `Entrée` | Bouton **Rejouer** |
 | Quitter | `Q`, `Échap` ou `Ctrl+C` | — | — |
 
