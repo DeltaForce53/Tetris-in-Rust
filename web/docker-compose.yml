@@ -1,0 +1,18 @@
+# Sert le jeu (web/dist) et l'API du classement avec le serveur Rust (web/bin),
+# tous deux produits par ./build.sh. Les scores sont gardés dans web/data.
+services:
+  tetris:
+    image: alpine:3
+    container_name: tetris-web
+    restart: unless-stopped
+    user: "1001:1001"
+    ports:
+      - "5580:8080"
+    environment:
+      STATIC_DIR: /app/dist
+      DATA_DIR: /data
+    volumes:
+      - ./dist:/app/dist:ro
+      - ./bin:/app/bin:ro
+      - ./data:/data
+    command: ["/app/bin/tetris-server"]

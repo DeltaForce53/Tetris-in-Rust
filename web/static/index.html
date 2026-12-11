@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d0f16">
+<meta name="description" content="Tetris en Rust et WebAssembly, jouable au clavier et au doigt, avec classement.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tetris">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Tetris</title>
+<style>
+  :root {
+    --bg: #0d0f16;
+    --panel: rgba(255, 255, 255, .035);
+    --border: rgba(255, 255, 255, .09);
+    --text: #e2e6f0;
+    --dim: #6c748c;
+    --accent: #c084fc;
+    --gap: 12px;
+    --pad: 16px;
+    --side: 150px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    /* Fixe : empêche le rebond et le « tirer pour rafraîchir » sur mobile. */
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background:
+      radial-gradient(60vmax 60vmax at 15% 10%, rgba(79, 124, 255, .16), transparent 60%),
+      radial-gradient(55vmax 55vmax at 90% 90%, rgba(192, 132, 252, .14), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    font: 500 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* Ordinateur : réserve | plateau | suivants. La largeur suit la hauteur
+     disponible pour que les panneaux restent collés au plateau. */
+  .app {
+    height: 100%;
+    width: min(100vw, calc((100vh - 75px) / 2 + 2 * var(--side) + 56px), 760px);
+    width: min(100vw, calc((100dvh - 75px) / 2 + 2 * var(--side) + 56px), 760px);
+    margin: 0 auto;
+    padding:
+      max(var(--pad), env(safe-area-inset-top))
+      max(var(--pad), env(safe-area-inset-right))
+      max(var(--pad), env(safe-area-inset-bottom))
+      max(var(--pad), env(safe-area-inset-left));
+    display: grid;
+    gap: var(--gap);
+    grid-template-columns: var(--side) minmax(0, 1fr) var(--side);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: ". logo ." "left stage right";
+  }
+  .logo { grid-area: logo; }
+  .left { grid-area: left; }
+  .right { grid-area: right; }
+  .stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; }
+  .touch { grid-area: touch; display: none; }
+  aside { display: flex; flex-direction: column; gap: var(--gap); align-self: start; min-width: 0; }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 12px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    text-align: center;
+  }
+  .label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .14em;
+    color: var(--dim);
+    text-transform: uppercase;
+  }
+  .value {
+    font-size: 22px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 10px;
+  }
+  .stats .value:last-child { margin-bottom: 0; }
+  .panel canvas { display: block; margin: 8px auto 0; }
+
+  .logo {
+    text-align: center;
+    font-weight: 800;
+    letter-spacing: .5em;
+    padding-left: .5em;
+    font-size: 15px;
+    line-height: 19px;
+  }
+  .logo span:nth-child(1) { color: #f87171; }
+  .logo span:nth-child(2) { color: #fb923c; }
+  .logo span:nth-child(3) { color: #facc15; }
+  .logo span:nth-child(4) { color: #4ade80; }
+  .logo span:nth-child(5) { color: #22d3ee; }
+  .logo span:nth-child(6) { color: #c084fc; }
+
+  /* Le plateau est positionné en absolu : sa taille, calculée en JS d'après la
+     place mesurée de .stage, n'influence donc pas la grille. */
+  #wrap { position: absolute; left: 50%; top: 0; transform: translateX(-50%); }
+  #board {
+    display: block;
+    border-radius: 14px;
+    outline: 1px solid var(--border);
+    outline-offset: -1px;
+    background: rgba(8, 10, 16, .72);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+  }
+
+  #toast {
+    position: absolute;
+    left: 0; right: 0; top: 38%;
+    text-align: center;
+    font-size: clamp(16px, 5vmin, 24px);
+    font-weight: 800;
+    letter-spacing: .08em;
+    color: #fff;
+    text-shadow: 0 0 18px var(--accent), 0 2px 8px rgba(0, 0, 0, .6);
+    pointer-events: none;
+    opacity: 0;
+  }
+  #toast.show { animation: pop 1.2s ease-out forwards; }
+  @keyframes pop {
+    0% { opacity: 0; transform: translateY(12px) scale(.9); }
+    15% { opacity: 1; transform: translateY(0) scale(1.06); }
+    70% { opacity: 1; transform: translateY(-6px) scale(1); }
+    100% { opacity: 0; transform: translateY(-20px) scale(1); }
+  }
+
+  #overlay {
+    position: absolute;
+    inset: 0;
+    border-radius: 14px;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 12px;
+    background: rgba(8, 10, 16, .7);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    text-align: center;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { margin: 0; font-size: clamp(17px, 5.5vmin, 24px); letter-spacing: .04em; }
+  #overlay p { margin: 0; color: var(--dim); font-size: 13px; }
+  #overlay-note { color: var(--text) !important; font-weight: 600; min-height: 1.4em; }
+  .pill {
+    padding: 10px 20px;
+    border-radius: 999px;
+    border: 0;
+    font-weight: 700;
+    color: #0d0f16;
+    background: linear-gradient(135deg, #22d3ee, #c084fc);
+  }
+  .pill:hover { filter: brightness(1.1); }
+  .pill.ghost {
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    font-weight: 600;
+  }
+  #overlay .pill { margin-top: 8px; max-width: 100%; }
+
+  #open-scores {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+  #open-scores:hover { background: rgba(255, 255, 255, .08); }
+  #open-scores svg { width: 18px; height: 18px; flex: none; }
+
+  .help { text-align: left; font-size: 12px; color: var(--dim); }
+  .help div { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  kbd { font: inherit; font-weight: 600; color: var(--text); }
+
+  .touch button {
+    grid-area: var(--area);
+    border: 1px solid var(--border);
+    background: var(--panel);
+    border-radius: 16px;
+    font-size: 22px;
+    font-weight: 700;
+    min-height: 0;
+    touch-action: none;
+  }
+  .touch button.down { background: rgba(255, 255, 255, .16); }
+  .touch .wide { font-size: clamp(10px, 3.1vw, 12px); letter-spacing: .06em; }
+
+  /* ---------- Classement ---------- */
+  dialog {
+    width: min(92vw, 420px);
+    max-height: min(86vh, 640px);
+    max-height: min(86dvh, 640px);
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: #141722;
+    color: var(--text);
+    box-shadow: 0 30px 100px rgba(0, 0, 0, .7);
+    touch-action: pan-y;
+    overflow: hidden;
+  }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgba(5, 6, 10, .6); backdrop-filter: blur(4px); }
+  dialog header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 14px 10px 20px;
+  }
+  dialog h2 { margin: 0; font-size: 18px; }
+  #close-scores {
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--panel);
+    font-size: 20px;
+    line-height: 1;
+  }
+  #score-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex: 1;
+    min-height: 60px;
+  }
+  #score-list li {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  #score-list li:nth-child(odd) { background: rgba(255, 255, 255, .03); }
+  #score-list li.me { background: rgba(192, 132, 252, .16); outline: 1px solid rgba(192, 132, 252, .4); }
+  #score-list .rank { color: var(--dim); font-weight: 700; }
+  #score-list li:nth-child(1) .rank { color: #facc15; }
+  #score-list li:nth-child(2) .rank { color: #cbd5e1; }
+  #score-list li:nth-child(3) .rank { color: #fb923c; }
+  #score-list .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #score-list .score { font-weight: 700; text-align: right; }
+  #score-list small { display: block; color: var(--dim); font-weight: 500; font-size: 11px; }
+  #score-status { margin: 0; padding: 14px 20px; color: var(--dim); text-align: center; }
+  #score-status:empty { display: none; }
+  dialog footer { padding: 12px 16px 16px; border-top: 1px solid var(--border); }
+  dialog footer p { margin: 0; color: var(--dim); font-size: 13px; }
+  dialog footer b { color: var(--text); }
+  #profile-form { display: flex; gap: 8px; }
+  #profile-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, .3);
+    color: var(--text);
+    font: inherit;
+    font-size: 16px; /* évite le zoom automatique d'iOS */
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  #profile-form input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #profile-error { color: #f87171; margin-top: 8px; }
+  #profile-error:empty { display: none; }
+  [hidden] { display: none !important; }
+
+  @media (max-height: 640px) { .help { display: none; } }
+
+  /* ---------- Mobile et tablette, portrait : infos | plateau | commandes ---------- */
+  @media (pointer: coarse), (max-width: 720px) {
+    :root { --gap: 8px; --pad: 8px; }
+    .app {
+      width: 100vw;
+      max-width: 560px;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-areas: "left right" "stage stage" "touch touch";
+    }
+    #wrap { top: 50%; transform: translate(-50%, -50%); }
+    .logo, .help { display: none; }
+    aside { flex-direction: row; align-self: stretch; }
+    .panel { padding: 6px 8px; border-radius: 12px; }
+    .panel canvas { margin-top: 2px; }
+    .label { font-size: 9px; }
+    .stats {
+      flex: 1;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: center;
+      column-gap: 8px;
+      text-align: left;
+    }
+    .stats .value { font-size: 14px; margin: 0; text-align: right; }
+    .stats .best { display: none; }
+    #open-scores { width: 44px; padding: 0; }
+    #open-scores span { display: none; }
+    #open-scores svg { width: 22px; height: 22px; }
+    .touch {
+      display: grid;
+      gap: var(--gap);
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-auto-rows: clamp(44px, 8vh, 64px);
+      grid-template-areas: "hold ccw cw pause" "left soft right hard";
+    }
+  }
+
+  /* ---------- Tactile en paysage (ou petite fenêtre basse) : infos | plateau | commandes ---------- */
+  @media (pointer: coarse) and (orientation: landscape),
+         (max-width: 720px) and (orientation: landscape) and (max-height: 560px) {
+    .app {
+      max-width: none;
+      grid-template-columns: minmax(0, 1fr) calc((100vh - 16px) / 2) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) calc((100dvh - 16px) / 2) minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      grid-template-areas: "left stage touch" "right stage touch";
+    }
+    aside { align-self: start; }
+    .right { justify-content: flex-start; }
+    .touch {
+      align-self: center;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: clamp(40px, 19vh, 72px);
+      grid-template-areas: "hold pause" "ccw cw" "left right" "soft hard";
+    }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <div class="logo"><span>T</span><span>E</span><span>T</span><span>R</span><span>I</span><span>S</span></div>
+
+  <aside class="left">
+    <section class="panel">
+      <div class="label">Réserve</div>
+      <canvas id="hold"></canvas>
+    </section>
+    <section class="panel stats">
+      <div class="label">Score</div><div class="value" id="score">0</div>
+      <div class="label best">Record</div><div class="value best" id="best">0</div>
+      <div class="label">Niveau</div><div class="value" id="level">1</div>
+      <div class="label">Lignes</div><div class="value" id="lines">0</div>
+    </section>
+  </aside>
+
+  <div class="stage" id="stage">
+    <div id="wrap">
+      <canvas id="board"></canvas>
+      <div id="toast"></div>
+      <div id="overlay">
+        <h2 id="overlay-title"></h2>
+        <p id="overlay-text"></p>
+        <p id="overlay-note"></p>
+        <button id="overlay-button" class="pill" type="button"></button>
+        <button id="overlay-scores" class="pill ghost" type="button">Classement</button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="right">
+    <section class="panel">
+      <div class="label">Suivants</div>
+      <canvas id="next"></canvas>
+    </section>
+    <button id="open-scores" class="panel" type="button" aria-label="Classement">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="9" y="3" width="6" height="18" rx="1.5"/><rect x="2" y="10" width="6" height="11" rx="1.5"/><rect x="16" y="13" width="6" height="8" rx="1.5"/></svg>
+      <span>Classement</span>
+    </button>
+    <section class="panel help">
+      <div><kbd>← →</kbd><span>déplacer</span></div>
+      <div><kbd>↑ / X</kbd><span>tourner</span></div>
+      <div><kbd>Z</kbd><span>tourner ↺</span></div>
+      <div><kbd>↓</kbd><span>descendre</span></div>
+      <div><kbd>Espace</kbd><span>chute</span></div>
+      <div><kbd>C</kbd><span>réserve</span></div>
+      <div><kbd>P</kbd><span>pause</span></div>
+    </section>
+  </aside>
+
+  <nav class="touch">
+    <button type="button" class="wide" data-action="hold" style="--area: hold">RÉSERVE</button>
+    <button type="button" data-action="ccw" style="--area: ccw" aria-label="Tourner à gauche">↺</button>
+    <button type="button" data-action="cw" style="--area: cw" aria-label="Tourner à droite">↻</button>
+    <button type="button" class="wide" data-action="pause" style="--area: pause">PAUSE</button>
+    <button type="button" data-action="left" style="--area: left" aria-label="Gauche">←</button>
+    <button type="button" data-action="soft" style="--area: soft" aria-label="Descendre">↓</button>
+    <button type="button" data-action="right" style="--area: right" aria-label="Droite">→</button>
+    <button type="button" class="wide" data-action="hard" style="--area: hard">CHUTE</button>
+  </nav>
+</main>
+
+<dialog id="scores" aria-labelledby="scores-title">
+  <header>
+    <h2 id="scores-title">Classement</h2>
+    <button id="close-scores" type="button" aria-label="Fermer">×</button>
+  </header>
+  <ol id="score-list"></ol>
+  <p id="score-status"></p>
+  <footer>
+    <p id="profile-info" hidden>Tu joues en tant que <b id="profile-name"></b>.</p>
+    <form id="profile-form" hidden>
+      <input id="name-input" name="pseudo" maxlength="16" minlength="2" required
+             placeholder="Ton pseudo" autocomplete="nickname" autocapitalize="words" spellcheck="false">
+      <button class="pill" type="submit">Valider</button>
+    </form>
+    <p id="profile-error"></p>
+  </footer>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
